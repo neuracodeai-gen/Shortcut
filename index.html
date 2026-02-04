@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Shortcut — Mini Shortcut App</title>
+  <style>
+    :root{
+      --bg:#0f1724; --card:#0b1220; --muted:#9aa4b2; --accent:#7c5cff; --glass: rgba(255,255,255,0.03);
+      --radius:12px; --gap:12px; color-scheme: dark;
+    }
+    *{box-sizing:border-box}
+    html,body{height:100%;margin:0;font-family:Inter,ui-sans-serif,system-ui,Segoe UI,Roboto,'Helvetica Neue',Arial; background:linear-gradient(180deg,var(--bg),#051025); color:#e6eef8}
+    .app{max-width:980px;margin:28px auto;padding:20px;}
+    header{display:flex;gap:12px;align-items:center;justify-content:space-between}
+    h1{font-size:20px;margin:0;display:flex;gap:10px;align-items:center}
+    .meta{color:var(--muted);font-size:13px}
+
+    .controls{display:flex;gap:10px;margin-top:14px;flex-wrap:wrap}
+    .card{background:linear-gradient(180deg,var(--card),#07111c);border-radius:var(--radius);padding:12px;box-shadow:0 6px 18px rgba(2,6,23,0.6);}
+
+    form{display:flex;gap:8px;align-items:center}
+    input[type=text],input[type=url]{background:transparent;border:1px solid var(--glass);padding:8px 10px;border-radius:10px;color:inherit;outline:none}
+    input[type=text]::placeholder,input[type=url]::placeholder{color:var(--muted)}
+    .btn{background:var(--accent);border:none;padding:8px 12px;border-radius:10px;color:white;cursor:pointer}
+    .btn.ghost{background:transparent;border:1px solid var(--glass)}
+    .row{display:flex;gap:8px;align-items:center}
+
+    .grid{display:flex;flex-direction:column;gap:14px;margin-top:16px}
+    .tile{display:flex;gap:10px;align-items:center;padding:10px;border-radius:12px;background:linear-gradient(90deg, rgba(255,255,255,0.02), transparent);cursor:grab}
+    .tile.dragging{opacity:0.6}
+    .favicon{width:40px;height:40px;border-radius:10px;flex:0 0 40px;background:#08121a;display:flex;align-items:center;justify-content:center;font-weight:700}
+    .title{font-weight:600}
+    .sub{font-size:13px;color:var(--muted)}
+    .tile-actions{margin-left:auto;display:flex;gap:6px}
+    .icon-btn{background:transparent;border:1px solid var(--glass);padding:6px;border-radius:8px;cursor:pointer}
+
+    .bar{display:flex;gap:8px;align-items:center}
+    .search{flex:1}
+    .small{font-size:13px;padding:6px 8px}
+    footer{margin-top:18px;color:var(--muted);font-size:13px;text-align:center}
+
+    /* responsive */
+    @media (max-width:560px){.controls{flex-direction:column}.row{flex-direction:column;align-items:stretch}form{flex-direction:column;align-items:stretch}}
+
+    /* subtle animations */
+    .tile, .card{transition:transform .14s ease, box-shadow .12s ease}
+    .tile:active{transform:scale(.997)}
+
+    /* modal */
+    .modal{position:fixed;inset:0;background:linear-gradient(180deg,rgba(2,6,23,0.6),rgba(2,6,23,0.8));display:none;align-items:center;justify-content:center}
+    .modal.open{display:flex}
+    .modal-card{width:420px;max-width:92%;}
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <h1>🔖 Shortcut</h1>
+      <div class="meta">Add quick links, reorder, export/import — single file app</div>
+    </header>
+
+    <div class="controls card" role="region" aria-label="controls">
+      <div class="bar" style="width:100%">
+        <input id="search" class="search" type="text" placeholder="Search shortcuts or paste URL to filter" />
+        <button id="newBtn" class="btn" title="Add new shortcut (N)">+ New</button>
+        <button id="exportBtn" class="btn ghost small" title="Export JSON">Export</button>
+        <label class="btn ghost small" style="display:inline-flex;align-items:center;gap:8px;cursor:pointer">
+          Import<input id="importFile" type="file" accept="application/json" style="display:none" />
+        </label>
+      </div>
+
+      <form id="addForm" style="margin-top:10px;">
+        <input id="title" type="text" placeholder="Title (e.g. Docs)" required />
+        <input id="url" type="url" placeholder="https://example.com or paste URL" required />
+        <button class="btn" type="submit" id="addBtn">Add</button>
+        <button class="btn ghost" type="button" id="cancelEdit" style="display:none">Cancel</button>
+      </form>
+    </div>
+
+    <div id="grid" class="grid" aria-live="polite"></div>
+
+    <footer>
+      Tip: Double-click a tile to open it. Use drag & drop to reorder. Press <strong>N</strong> to open the add form. ⭐
+    </footer>
+  </div>
+
+  <div id="modal" class="modal" role="dialog" aria-hidden="true">
+    <div class="modal-card card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+        <strong>Edit Shortcut</strong>
+        <button id="closeModal" class="icon-btn">✕</button>
+      </div>
+      <form id="editForm">
+        <input id="eTitle" type="text" placeholder="Title" required />
+        <input id="eUrl" type="url" placeholder="https://example.com" required />
+        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px">
+          <button class="btn ghost" type="button" id="deleteBtn">Delete</button>
+          <button class="btn" type="submit">Save</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script>
+    // Single-file Shortcut app
+    const STORAGE_KEY = 'shortcut-app-v1';
+    const grid = document.getElementById('grid');
+    const addForm = document.getElementById('addForm');
+    const titleI = document.getElementById('title');
+    const urlI = document.getElementById('url');
+    const searchI = document.getElementById('search');
+    const newBtn = document.getElementById('newBtn');
+    const exportBtn = document.getElementById('exportBtn');
+    const importFile = document.getElementById('importFile');
+    const cancelEdit = document.getElementById('cancelEdit');
+
+    const modal = document.getElementById('modal');
+    const closeModal = document.getElementById('closeModal');
+    const editForm = document.getElementById('editForm');
+    const eTitle = document.getElementById('eTitle');
+    const eUrl = document.getElementById('eUrl');
+    const deleteBtn = document.getElementById('deleteBtn');
+
+    let items = load();
+    let editingId = null;
+
+    // If empty, seed with a couple of examples
+    if(!items || items.length===0){
+      items = [
+        {id: genId(), title:'Google', url:'https://google.com'},
+        {id: genId(), title:'GitHub', url:'https://github.com'}
+      ];
+      save();
+    }
+
+    render();
+
+    // Helpers
+    function genId(){return Date.now().toString(36)+Math.random().toString(36).slice(2,8)}
+    function save(){localStorage.setItem(STORAGE_KEY, JSON.stringify(items))}
+    function load(){try{return JSON.parse(localStorage.getItem(STORAGE_KEY))||[]}catch(e){return []}}
+
+    function faviconFor(url){try{const u=new URL(url);return 'https://www.google.com/s2/favicons?domain='+u.hostname}catch(e){return ''}}
+
+    function render(filter=''){
+      grid.innerHTML='';
+      const f = filter.trim().toLowerCase();
+      items.forEach((it, idx)=>{
+        if(f && !(it.title.toLowerCase().includes(f) || it.url.toLowerCase().includes(f))) return;
+        const div = document.createElement('div');
+        div.className='tile';
+        div.draggable = true;
+        div.dataset.id = it.id;
+
+        const fav = document.createElement('div');fav.className='favicon';
+        const img = document.createElement('img');img.alt='icon';img.style.width='22px';img.style.height='22px';
+        img.src = faviconFor(it.url);
+        img.onerror = ()=>{img.style.display='none';fav.textContent = it.title.charAt(0).toUpperCase()}
+        fav.appendChild(img);
+
+        const text = document.createElement('div');
+        const t = document.createElement('div');t.className='title';t.textContent = it.title;
+        const s = document.createElement('div');s.className='sub';s.textContent = it.url.replace(/^https?:\/\//,'');
+        text.appendChild(t);text.appendChild(s);
+
+        const actions = document.createElement('div');actions.className='tile-actions';
+        const open = document.createElement('button');open.className='icon-btn';open.title='Open';open.innerHTML='↗';
+        open.onclick = ()=> window.open(it.url,'_blank');
+        const edit = document.createElement('button');edit.className='icon-btn';edit.title='Edit';edit.innerHTML='✎';
+        edit.onclick = ()=> openEdit(it.id);
+        const del = document.createElement('button');del.className='icon-btn';del.title='Delete';del.innerHTML='🗑';
+        del.onclick = ()=> { if(confirm('Delete "'+it.title+'"?')){items = items.filter(x=>x.id!==it.id); save(); render(searchI.value);} };
+        const up = document.createElement('button');up.className='icon-btn';up.title='Move up';up.innerHTML='⬆';
+        up.onclick = ()=> { if(idx>0){items.splice(idx-1,0,items.splice(idx,1)[0]); save(); render(searchI.value);} }
+        const down = document.createElement('button');down.className='icon-btn';down.title='Move down';down.innerHTML='⬇';
+        down.onclick = ()=> { if(idx<items.length-1){items.splice(idx+1,0,items.splice(idx,1)[0]); save(); render(searchI.value);} }
+
+        actions.appendChild(open);actions.appendChild(edit);actions.appendChild(del);actions.appendChild(up);actions.appendChild(down);
+
+        div.appendChild(fav);div.appendChild(text);div.appendChild(actions);
+
+        // interactions
+        div.ondblclick = ()=> window.open(it.url,'_blank');
+        div.addEventListener('dragstart', (e)=>{div.classList.add('dragging'); e.dataTransfer.setData('text/plain', it.id);});
+        div.addEventListener('dragend', ()=>{div.classList.remove('dragging')});
+        div.addEventListener('dragover', (e)=>{e.preventDefault(); div.style.transform='translateY(-4px)';});
+        div.addEventListener('dragleave', ()=>{div.style.transform='';});
+        div.addEventListener('drop', (e)=>{
+          e.preventDefault(); div.style.transform='';
+          const draggedId = e.dataTransfer.getData('text/plain');
+          if(!draggedId || draggedId===it.id) return;
+          const from = items.findIndex(x=>x.id===draggedId);
+          const to = items.findIndex(x=>x.id===it.id);
+          if(from<0||to<0) return;
+          const [m] = items.splice(from,1);
+          items.splice(to,0,m);
+          save(); render(searchI.value);
+        });
+
+        grid.appendChild(div);
+      })
+    }
+
+    addForm.addEventListener('submit', (e)=>{
+      e.preventDefault();
+      const t = titleI.value.trim();
+      const u = urlI.value.trim();
+      if(!t||!u) return alert('Both title and URL are required');
+      items.unshift({id:genId(),title:t,url:normalizeUrl(u)});
+      save(); render(searchI.value);
+      addForm.reset(); titleI.focus();
+    });
+
+    function normalizeUrl(u){try{const p = new URL(u);return p.href}catch(e){return 'https://'+u}}
+
+    // edit via modal
+    function openEdit(id){ editingId = id; const it = items.find(x=>x.id===id); if(!it) return; eTitle.value=it.title; eUrl.value=it.url; modal.classList.add('open'); modal.setAttribute('aria-hidden','false'); }
+    closeModal.onclick = ()=> closeEditor();
+    function closeEditor(){editingId=null; modal.classList.remove('open'); modal.setAttribute('aria-hidden','true');}
+
+    editForm.addEventListener('submit',(e)=>{e.preventDefault(); if(!editingId) return; const it = items.find(x=>x.id===editingId); if(!it) return; it.title=eTitle.value.trim(); it.url=normalizeUrl(eUrl.value.trim()); save(); render(searchI.value); closeEditor(); })
+    deleteBtn.addEventListener('click', ()=>{ if(!editingId) return; if(confirm('Delete this shortcut?')){ items = items.filter(x=>x.id!==editingId); save(); render(searchI.value); closeEditor(); } })
+
+    newBtn.addEventListener('click', ()=> { titleI.focus(); });
+    cancelEdit.addEventListener('click', ()=>{ addForm.reset(); cancelEdit.style.display='none'; titleI.focus(); });
+
+    // Search + quick-add from URL
+    searchI.addEventListener('input', ()=>{ const v = searchI.value.trim(); if(isProbablyUrl(v) && !titleI.value) { urlI.value = v; } render(searchI.value); });
+    function isProbablyUrl(s){ try{ if(!s) return false; return /https?:\/\//.test(s) || /\./.test(s)}catch(e){return false} }
+
+    // Export / Import
+    exportBtn.addEventListener('click', ()=>{
+      const blob = new Blob([JSON.stringify(items, null, 2)],{type:'application/json'});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a'); a.href=url; a.download='shortcuts.json'; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+    });
+
+    importFile.addEventListener('change', async (e)=>{
+      const f = e.target.files && e.target.files[0]; if(!f) return; try{ const txt = await f.text(); const parsed = JSON.parse(txt); if(!Array.isArray(parsed)) throw new Error('Not an array'); // map to expected format
+        const normalized = parsed.map(p=>({id: p.id||genId(), title: p.title||p.name||p.label||'Untitled', url: normalizeUrl(p.url||p.href||p.link||'' )}));
+        items = normalized.concat(items);
+        save(); render(searchI.value);
+        alert('Imported '+normalized.length+' shortcuts');
+      }catch(err){alert('Import failed: '+err.message)}
+      e.target.value='';
+    });
+
+    // Keyboard shortcuts
+    window.addEventListener('keydown', (e)=>{
+      if(e.key.toLowerCase() === 'n' && document.activeElement.tagName.toLowerCase()!=='input' && document.activeElement.tagName.toLowerCase()!=='textarea'){
+        titleI.focus();
+      }
+      if((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==='f'){ e.preventDefault(); searchI.focus(); }
+    });
+
+    // small helpers
+    function alertOnce(k,msg){ if(!localStorage.getItem('seen-'+k)){ alert(msg); localStorage.setItem('seen-'+k,'1')} }
+    alertOnce('welcome','Welcome to Shortcut — press N to add a new shortcut or drag & drop to reorder.');
+
+    // utility exposed for console usage
+    window.ShortcutApp = {items, save, load, render};
+  </script>
+</body>
+</html>
